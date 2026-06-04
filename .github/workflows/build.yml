@@ -1,28 +1,107 @@
 name: build gcube-base images
 
-# PyTorch 계열(gcube-base-pytorch) 22개 + 깡통 계열(gcube-base) 12개 = 34개를
-# matrix로 일괄 빌드해 ghcr 에 푸시한다.
-# Docker Hub(chaeyoon08)는 기존 방식대로 수동 푸시(README 참고).
-
+# 수동 실행 전용. Actions 탭 > Run workflow 에서 빌드 범위를 골라 실행한다.
+# 입력은 전부 'all' 기본 — 그대로 두면 34개 전체, 좁히면 고른 것만 빌드된다.
+#   예) series=cuda, ubuntu=24.04        → 24.04 CUDA 6개만
+#       series=pytorch, torch=2.11, cuda=13.0 → 2.11+13.0 의 2개만
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'Dockerfile.*'
-      - 'entrypoint.sh'
-      - '.github/workflows/build.yml'
   workflow_dispatch:
+    inputs:
+      series:
+        description: '계열'
+        type: choice
+        options: [all, pytorch, cuda]
+        default: all
+      torch:
+        description: 'PyTorch 버전 (pytorch 계열에만 적용)'
+        type: choice
+        options: [all, "2.8", "2.9", "2.10", "2.11"]
+        default: all
+      cuda:
+        description: 'CUDA 버전'
+        type: choice
+        options: [all, "12.6", "12.8", "13.0"]
+        default: all
+      ubuntu:
+        description: 'Ubuntu 버전 (cuda 계열에만 적용)'
+        type: choice
+        options: [all, "22.04", "24.04"]
+        default: all
+      variant:
+        description: 'runtime / devel'
+        type: choice
+        options: [all, runtime, devel]
+        default: all
 
 env:
   REGISTRY: ghcr.io
   OWNER: ${{ github.repository_owner }}
 
 jobs:
+  # ── 입력을 읽어 빌드할 조합 목록(matrix)을 만든다 ──
+  # 이 부분은 한 번 만들어두면 건드릴 일이 없다. 위 입력값으로 필터링해
+  # PyTorch / CUDA 두 계열의 빌드 목록을 JSON 으로 출력한다.
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      pytorch: ${{ steps.gen.outputs.pytorch }}
+      cuda: ${{ steps.gen.outputs.cuda }}
+    steps:
+      - id: gen
+        env:
+          IN_SERIES: ${{ inputs.series }}
+          IN_TORCH: ${{ inputs.torch }}
+          IN_CUDA: ${{ inputs.cuda }}
+          IN_UBUNTU: ${{ inputs.ubuntu }}
+          IN_VARIANT: ${{ inputs.variant }}
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" << 'PY'
+          import os, json
+
+          S = os.environ.get("IN_SERIES", "all")
+          T = os.environ.get("IN_TORCH", "all")
+          C = os.environ.get("IN_CUDA", "all")
+          U = os.environ.get("IN_UBUNTU", "all")
+          V = os.environ.get("IN_VARIANT", "all")
+
+          # 마이너 -> FROM 에 쓸 패치버전. 빌드 시점 최신으로 갱신 확인할 것.
+          PT_PATCH = {"2.8": "2.8.0", "2.9": "2.9.1", "2.10": "2.10.0", "2.11": "2.11.0"}
+          CU_PATCH = {"12.6": "12.6.3", "12.8": "12.8.0", "13.0": "13.0.0"}
+
+          def keep(sel, val):
+              return sel == "all" or sel == val
+
+          pytorch = []
+          for t in ["2.8", "2.9", "2.10", "2.11"]:
+              for c in ["12.6", "12.8", "13.0"]:
+                  if t == "2.8" and c == "13.0":   # 공식 이미지 없는 조합 제외
+                      continue
+                  for v in ["runtime", "devel"]:
+                      if not keep(S, "pytorch"): continue
+                      if not keep(T, t): continue
+                      if not keep(C, c): continue
+                      if not keep(V, v): continue
+                      pytorch.append({"torch": t, "cuda": c, "patch": PT_PATCH[t], "variant": v})
+
+          cuda = []
+          for c in ["12.6", "12.8", "13.0"]:
+              for u in ["22.04", "24.04"]:
+                  for v in ["runtime", "devel"]:
+                      if not keep(S, "cuda"): continue
+                      if not keep(C, c): continue
+                      if not keep(U, u): continue
+                      if not keep(V, v): continue
+                      cuda.append({"cuda": c, "patch": CU_PATCH[c], "ubuntu": u, "variant": v})
+
+          print(f"pytorch={json.dumps(pytorch)}")
+          print(f"cuda={json.dumps(cuda)}")
+          PY
+
   # ── PyTorch 계열 ─────────────────────────────────────────
   # 이미지: gcube-base-pytorch-<torch>-cuda<cuda>   태그: runtime | devel
-  #   예) gcube-base-pytorch-2.11-cuda13.0:runtime
-  # FROM: pytorch/pytorch:<patch>-cuda<cuda>-cudnn9-<type>
   pytorch:
+    needs: setup
+    if: needs.setup.outputs.pytorch != '[]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -30,53 +109,32 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        torch: ["2.8", "2.9", "2.10", "2.11"]
-        cuda: ["12.6", "12.8", "13.0"]
-        type: ["runtime", "devel"]
-        exclude:
-          # 2.8 은 공식 13.0 이미지가 없음 (2.8 의 최신 CUDA 는 12.9, 우리는 12.9 제외)
-          - torch: "2.8"
-            cuda: "13.0"
+        include: ${{ fromJSON(needs.setup.outputs.pytorch) }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Resolve PyTorch patch version
-        id: ver
-        run: |
-          # FROM 태그는 패치버전까지 필요. 마이너→패치 매핑.
-          # NOTE: 패치버전은 빌드 시점에 실제 존재하는 최신으로 갱신 확인할 것.
-          case "${{ matrix.torch }}" in
-            2.8)  PATCH="2.8.0"  ;;
-            2.9)  PATCH="2.9.1"  ;;
-            2.10) PATCH="2.10.0" ;;
-            2.11) PATCH="2.11.0" ;;
-          esac
-          echo "patch=$PATCH" >> "$GITHUB_OUTPUT"
-
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile.pytorch
           build-args: |
-            BASE_IMAGE=pytorch/pytorch:${{ steps.ver.outputs.patch }}-cuda${{ matrix.cuda }}-cudnn9-${{ matrix.type }}
-          tags: ${{ env.REGISTRY }}/${{ env.OWNER }}/gcube-base-pytorch-${{ matrix.torch }}-cuda${{ matrix.cuda }}:${{ matrix.type }}
+            BASE_IMAGE=pytorch/pytorch:${{ matrix.patch }}-cuda${{ matrix.cuda }}-cudnn9-${{ matrix.variant }}
+          tags: ${{ env.REGISTRY }}/${{ env.OWNER }}/gcube-base-pytorch-${{ matrix.torch }}-cuda${{ matrix.cuda }}:${{ matrix.variant }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
           push: true
 
-  # ── 깡통 계열 ────────────────────────────────────────────
+  # ── CUDA 계열 ────────────────────────────────────────────
   # 이미지: gcube-base-cuda<cuda>-ubuntu<ubuntu>   태그: runtime | devel
-  #   예) gcube-base-cuda13.0-ubuntu24.04:devel
-  # FROM: nvidia/cuda:<patch>-cudnn-<type>-ubuntu<ubuntu>
   cuda:
+    needs: setup
+    if: needs.setup.outputs.cuda != '[]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -84,39 +142,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cuda: ["12.6", "12.8", "13.0"]
-        ubuntu: ["22.04", "24.04"]
-        type: ["runtime", "devel"]
+        include: ${{ fromJSON(needs.setup.outputs.cuda) }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Resolve CUDA patch version
-        id: ver
-        run: |
-          # nvidia/cuda 태그는 패치버전까지 필요.
-          # NOTE: 패치버전은 빌드 시점에 실제 존재하는 최신으로 갱신 확인할 것.
-          case "${{ matrix.cuda }}" in
-            12.6) PATCH="12.6.3" ;;
-            12.8) PATCH="12.8.0" ;;
-            13.0) PATCH="13.0.0" ;;
-          esac
-          echo "patch=$PATCH" >> "$GITHUB_OUTPUT"
-
       - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Build and push
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile.cuda
           build-args: |
-            BASE_IMAGE=nvidia/cuda:${{ steps.ver.outputs.patch }}-cudnn-${{ matrix.type }}-ubuntu${{ matrix.ubuntu }}
-          tags: ${{ env.REGISTRY }}/${{ env.OWNER }}/gcube-base-cuda${{ matrix.cuda }}-ubuntu${{ matrix.ubuntu }}:${{ matrix.type }}
+            BASE_IMAGE=nvidia/cuda:${{ matrix.patch }}-cudnn-${{ matrix.variant }}-ubuntu${{ matrix.ubuntu }}
+          tags: ${{ env.REGISTRY }}/${{ env.OWNER }}/gcube-base-cuda${{ matrix.cuda }}-ubuntu${{ matrix.ubuntu }}:${{ matrix.variant }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
           push: true
