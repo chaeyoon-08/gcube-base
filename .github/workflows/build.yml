@@ -1,0 +1,122 @@
+name: build gcube-base images
+
+# PyTorch 계열(gcube-base-pytorch) 22개 + 깡통 계열(gcube-base) 12개 = 34개를
+# matrix로 일괄 빌드해 ghcr 에 푸시한다.
+# Docker Hub(chaeyoon08)는 기존 방식대로 수동 푸시(README 참고).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Dockerfile.*'
+      - 'entrypoint.sh'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  OWNER: ${{ github.repository_owner }}
+
+jobs:
+  # ── PyTorch 계열 ─────────────────────────────────────────
+  # 이미지: gcube-base-pytorch-<torch>-cuda<cuda>   태그: runtime | devel
+  #   예) gcube-base-pytorch-2.11-cuda13.0:runtime
+  # FROM: pytorch/pytorch:<patch>-cuda<cuda>-cudnn9-<type>
+  pytorch:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        torch: ["2.8", "2.9", "2.10", "2.11"]
+        cuda: ["12.6", "12.8", "13.0"]
+        type: ["runtime", "devel"]
+        exclude:
+          # 2.8 은 공식 13.0 이미지가 없음 (2.8 의 최신 CUDA 는 12.9, 우리는 12.9 제외)
+          - torch: "2.8"
+            cuda: "13.0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve PyTorch patch version
+        id: ver
+        run: |
+          # FROM 태그는 패치버전까지 필요. 마이너→패치 매핑.
+          # NOTE: 패치버전은 빌드 시점에 실제 존재하는 최신으로 갱신 확인할 것.
+          case "${{ matrix.torch }}" in
+            2.8)  PATCH="2.8.0"  ;;
+            2.9)  PATCH="2.9.1"  ;;
+            2.10) PATCH="2.10.0" ;;
+            2.11) PATCH="2.11.0" ;;
+          esac
+          echo "patch=$PATCH" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile.pytorch
+          build-args: |
+            BASE_IMAGE=pytorch/pytorch:${{ steps.ver.outputs.patch }}-cuda${{ matrix.cuda }}-cudnn9-${{ matrix.type }}
+          tags: ${{ env.REGISTRY }}/${{ env.OWNER }}/gcube-base-pytorch-${{ matrix.torch }}-cuda${{ matrix.cuda }}:${{ matrix.type }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          push: true
+
+  # ── 깡통 계열 ────────────────────────────────────────────
+  # 이미지: gcube-base-cuda<cuda>-ubuntu<ubuntu>   태그: runtime | devel
+  #   예) gcube-base-cuda13.0-ubuntu24.04:devel
+  # FROM: nvidia/cuda:<patch>-cudnn-<type>-ubuntu<ubuntu>
+  cuda:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        cuda: ["12.6", "12.8", "13.0"]
+        ubuntu: ["22.04", "24.04"]
+        type: ["runtime", "devel"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve CUDA patch version
+        id: ver
+        run: |
+          # nvidia/cuda 태그는 패치버전까지 필요.
+          # NOTE: 패치버전은 빌드 시점에 실제 존재하는 최신으로 갱신 확인할 것.
+          case "${{ matrix.cuda }}" in
+            12.6) PATCH="12.6.3" ;;
+            12.8) PATCH="12.8.0" ;;
+            13.0) PATCH="13.0.1" ;;
+          esac
+          echo "patch=$PATCH" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile.cuda
+          build-args: |
+            BASE_IMAGE=nvidia/cuda:${{ steps.ver.outputs.patch }}-cudnn-${{ matrix.type }}-ubuntu${{ matrix.ubuntu }}
+          tags: ${{ env.REGISTRY }}/${{ env.OWNER }}/gcube-base-cuda${{ matrix.cuda }}-ubuntu${{ matrix.ubuntu }}:${{ matrix.type }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          push: true

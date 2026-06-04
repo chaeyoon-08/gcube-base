@@ -1,0 +1,39 @@
+# gcube-base-pytorch
+# 공식 pytorch/pytorch 이미지를 그대로 가져와(FROM), gcube 공통 부가기능만 얇게 얹는다.
+# torch / CUDA / cuDNN / Python 은 공식 원본 그대로 둔다 (재설치 금지).
+#
+# BASE_IMAGE 예: pytorch/pytorch:2.11.0-cuda13.0-cudnn9-runtime
+# build.yml(matrix)이 BASE_IMAGE 값을 주입한다.
+
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# [공통] 시스템 유틸 — 공식 이미지엔 git조차 없는 경우가 많다.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        git \
+        curl \
+        wget \
+        vim \
+        tmux \
+        htop \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# [공통] 작업 폴더 + 캐시 경로 표준화 (상위 이미지가 재정의 가능)
+WORKDIR /workspace
+ENV HF_HOME=/workspace/.cache/huggingface \
+    PIP_CACHE_DIR=/workspace/.cache/pip
+
+# pip 최신화는 일부러 하지 않는다.
+#  - 원본 보존 원칙(공식이 준 torch 환경을 건드리지 않음)
+#  - pytorch/pytorch 가 conda 기반일 경우 pip 강제 업그레이드 시 환경 손상 위험
+#  - 필요 시 상위 이미지가 직접 처리
+
+# [공통] entrypoint — git 자동 설정(전부 옵션) 후 본래 CMD 실행
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["sleep", "infinity"]
