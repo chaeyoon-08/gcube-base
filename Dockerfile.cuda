@@ -26,14 +26,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && ln -sf /usr/bin/python3 /usr/bin/python
 
-# [깡통 전용] 우리가 깐 Python 이므로 pip 최신화 자유롭게 가능.
-# Ubuntu 24.04(PEP 668, externally-managed) 대응: 옵션 플래그 대신 환경변수로 제약 우회.
-#   - 24.04 신버전 pip : 제약이 풀림
-#   - 22.04 구버전 pip : 모르는 환경변수라 무시됨 (옵션 플래그와 달리 에러로 죽지 않음)
-#   - 런타임에도 유지되어 사용자의 pip install 도 24.04 에서 바로 동작
+# [CUDA 계열] PEP 668(externally-managed) 대응: 사용자의 pip install 편의를 위해 환경변수만 설정.
+#   - 24.04 신버전 pip : 외부관리 제약 우회
+#   - 22.04 구버전 pip : 모르는 환경변수라 무시
+# pip 자체 최신화는 하지 않는다 — debian(apt)이 깐 pip 은 RECORD 가 없어
+# pip 으로 업그레이드 시 "Cannot uninstall, RECORD file not found" 로 실패한다.
+# debian 제공 pip/setuptools/wheel 로 충분히 동작하며, 필요 시 사용자가
+# `pip install --upgrade --ignore-installed pip` 로 직접 올릴 수 있다.
 ENV PIP_BREAK_SYSTEM_PACKAGES=1
-RUN python3 -m pip install --no-cache-dir --upgrade \
-        pip setuptools wheel
 
 # [공통] 작업 폴더 + 캐시 경로 표준화 (상위 이미지가 재정의 가능)
 WORKDIR /workspace

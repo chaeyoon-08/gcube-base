@@ -14,15 +14,14 @@ if [ -n "$GIT_USER_EMAIL" ]; then
 fi
 
 # [옵션] git 인증 토큰 — private repo clone/push
-#   GIT_TOKEN     : PAT (최소 권한·짧은 만료·전용 토큰 권장)
-#   GIT_HOST      : 기본 github.com (gitlab.com 등 지정 가능)
-#   GIT_USERNAME  : 기본 git (계정명 지정 가능)
+#   GIT_TOKEN : PAT (최소 권한·짧은 만료·전용 토큰 권장)
+#   GIT_HOST  : 기본 github.com (gitlab.com 등 지정 가능)
+# 토큰 인증 시 계정명 자리는 무엇이든 토큰만 맞으면 되므로 git 으로 고정한다.
 # 자격증명은 /workspace(볼륨) 밖 홈에만 저장하고 권한을 잠근다.
 if [ -n "$GIT_TOKEN" ]; then
   HOST="${GIT_HOST:-github.com}"
-  USER="${GIT_USERNAME:-git}"
   git config --global credential.helper store
-  echo "https://${USER}:${GIT_TOKEN}@${HOST}" > ~/.git-credentials
+  echo "https://git:${GIT_TOKEN}@${HOST}" > ~/.git-credentials
   chmod 600 ~/.git-credentials
 fi
 

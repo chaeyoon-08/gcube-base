@@ -98,7 +98,7 @@ jobs:
           case "${{ matrix.cuda }}" in
             12.6) PATCH="12.6.3" ;;
             12.8) PATCH="12.8.0" ;;
-            13.0) PATCH="13.0.1" ;;
+            13.0) PATCH="13.0.0" ;;
           esac
           echo "patch=$PATCH" >> "$GITHUB_OUTPUT"
 

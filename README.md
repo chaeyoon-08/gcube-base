@@ -58,7 +58,7 @@ ghcr.io/<org>/gcube-base-cuda13.0-ubuntu24.04:devel
 |---|---|---|
 | 부모 이미지 | `pytorch/pytorch` | `nvidia/cuda` (cudnn 포함) |
 | Python | 공식 이미지 그대로 | 직접 설치 (`python3`, `python3-pip`, `python3-venv`) |
-| pip 최신화 | 안 함 (원본 보존) | 함 |
+| pip 최신화 | 안 함 (원본 보존) | 안 함 (PEP 668 우회 환경변수만 설정) |
 | Ubuntu 선택 | 불가 (종속) | 가능 (22.04 / 24.04) |
 | PyTorch | 포함 | 미포함 |
 
@@ -79,6 +79,5 @@ gcube 워크로드로 직접 띄울 때는 이미지명을 입력하고, 작업 
 | `GIT_USER_EMAIL` | — | 커밋 작성자 이메일 |
 | `GIT_TOKEN` | — | PAT. private repo clone/push 인증 |
 | `GIT_HOST` | `github.com` | git 호스트 |
-| `GIT_USERNAME` | `git` | 인증 계정명 |
 
 값을 넣지 않으면 해당 설정을 건너뜁니다. `GIT_TOKEN` 은 최소 권한·짧은 만료·전용 토큰으로 발급하세요. 자격증명은 `~/.git-credentials`(`/workspace` 밖, 권한 600)에 저장됩니다.
