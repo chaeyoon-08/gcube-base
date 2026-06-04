@@ -44,5 +44,9 @@ ENV HF_HOME=/workspace/.cache/huggingface \
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
+# [공통] gcube 워크로드 검증 단계에서 포트 정보를 조회하므로 기본 포트를 명시한다.
+# 베이스 자체엔 서비스가 없고, 상위 이미지가 실제 서비스 포트로 덮어쓴다(예: Jupyter 8888).
+EXPOSE 8888
+
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["sleep", "infinity"]
